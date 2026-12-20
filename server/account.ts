@@ -14,7 +14,7 @@
  *  3. Počítač mezitím sleduje stav a hned ukáže, které zařízení se připojilo.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { HttpError, errorResponse, json, methodNotAllowed, readJsonBody } from './http.js';
+import { HttpError, assertSameOrigin, checkRateLimit, clientIp, errorResponse, json, methodNotAllowed, readJsonBody } from './http.js';
 import { accountConfig, serviceKey, verifyUser } from './supabase.js';
 
 const PAIR_TTL_MS = 3 * 60_000;
@@ -92,13 +92,19 @@ interface Body {
 export async function handleAccount(request: Request): Promise<Response> {
   if (request.method !== 'POST') return methodNotAllowed(['POST']);
   try {
+    assertSameOrigin(request);
     if (request.headers.get('x-stihnu') !== '1') throw new HttpError(403, 'forbidden', 'Chybí ochranná hlavička.');
     const config = accountConfig();
     if (!config) throw new HttpError(501, 'accounts_off', 'Účty nejsou na serveru zapnuté.');
     const body = await readJsonBody<Body>(request, 4000);
 
     // Vyzvednutí párování novým zařízením – bez přihlášení, ověřuje se tajným ID z QR.
-    if (body.op === 'pair-claim') return await claimPairing(body);
+    if (body.op === 'pair-claim') {
+      if (!checkRateLimit(`pair-claim:${clientIp(request)}`, 20, 600_000)) {
+        throw new HttpError(429, 'rate_limited', 'Příliš mnoho pokusů o propojení – zkuste to za chvíli.');
+      }
+      return await claimPairing(body);
+    }
 
     const user = await verifyUser(request);
     if (!user) throw new HttpError(401, 'unauthorized', 'Přihlášení vypršelo – přihlaste se prosím znovu.');

@@ -2,12 +2,16 @@
  * iCal most: stáhne soukromý .ics odkaz (SIS rozvrh, Google Kalendář – tajná
  * adresa iCal) a vrátí text kalendáře. Obchází CORS, hlídá SSRF a velikost.
  */
-import { HttpError, errorResponse, methodNotAllowed } from './http.js';
+import { HttpError, assertSameOrigin, checkRateLimit, clientIp, errorResponse, methodNotAllowed } from './http.js';
 import { assertPublicUrl, readTextLimited, safeFetch } from './security.js';
 
 export async function handleIcs(request: Request): Promise<Response> {
   if (request.method !== 'GET') return methodNotAllowed(['GET']);
   try {
+    assertSameOrigin(request);
+    if (!checkRateLimit(`ics:${clientIp(request)}`, 120, 600_000)) {
+      throw new HttpError(429, 'rate_limited', 'Příliš mnoho požadavků na kalendář – zkuste to za chvíli.');
+    }
     const raw = new URL(request.url).searchParams.get('url');
     if (!raw) throw new HttpError(400, 'missing_url', 'Chybí parametr url s odkazem na kalendář.');
     const target = await assertPublicUrl(raw);
