@@ -10,7 +10,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
-import { HttpError, errorResponse, json, methodNotAllowed, readJsonBody } from './http.js';
+import { HttpError, assertSameOrigin, clientIp, errorResponse, json, methodNotAllowed, readJsonBody } from './http.js';
 import { accountConfig, verifyUser } from './supabase.js';
 
 const MODEL = 'claude-opus-5-5';
@@ -297,6 +297,7 @@ async function callClaude(key: string, system: string, text: string): Promise<{ 
 export async function handleAiParse(request: Request): Promise<Response> {
   if (request.method !== 'POST') return methodNotAllowed(['POST']);
   try {
+    assertSameOrigin(request);
     const resolved = resolveKey(request);
     if (!resolved) {
       throw new HttpError(401, 'missing_ai_key', 'AI není nastavená – vložte vlastní klíč (Claude, ChatGPT nebo Gemini). Lokální parser funguje i bez něj.');
@@ -306,8 +307,9 @@ export async function handleAiParse(request: Request): Promise<Response> {
       // Vždy s hodinovým limitem, ať ji nikdo nezneužije na úkor ostatních.
       const user = accountConfig() ? await verifyUser(request).catch(() => null) : null;
       if (resolved.provider !== 'ovh' && accountConfig() && !user) throw new HttpError(401, 'login_required', 'AI zdarma je pro přihlášené – přihlaste se ke svému účtu.');
-      const who = user?.id ?? request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? 'anon';
-      if (!allow(who, user ? 40 : 15)) throw new HttpError(429, 'ai_rate_limited', 'Na tuto hodinu je limit AI vyčerpaný. Zkuste to později.');
+      const who = user?.id ?? clientIp(request);
+      const limit = user ? 40 : resolved.provider === 'ovh' ? 15 : 10;
+      if (!allow(who, limit)) throw new HttpError(429, 'ai_rate_limited', 'Na tuto hodinu je limit AI vyčerpaný. Zkuste to později.');
     }
     const body = await readJsonBody<AiParseBody>(request, 120_000);
     if (typeof body.text !== 'string' || body.text.trim().length < 5) {

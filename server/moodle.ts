@@ -3,7 +3,7 @@
  * Moodle neposílá CORS hlavičky, proto volání jde přes server.
  * Povolené jsou jen čtecí funkce, které aplikace používá.
  */
-import { HttpError, errorResponse, json, methodNotAllowed, readJsonBody } from './http.js';
+import { HttpError, assertSameOrigin, checkRateLimit, clientIp, errorResponse, json, methodNotAllowed, readJsonBody } from './http.js';
 import { assertPublicUrl, readTextLimited, safeFetch } from './security.js';
 
 export const ALLOWED_MOODLE_FUNCTIONS = new Set([
@@ -50,6 +50,10 @@ interface MoodleProxyBody {
 export async function handleMoodle(request: Request): Promise<Response> {
   if (request.method !== 'POST') return methodNotAllowed(['POST']);
   try {
+    assertSameOrigin(request);
+    if (!checkRateLimit(`moodle:${clientIp(request)}`, 120, 600_000)) {
+      throw new HttpError(429, 'rate_limited', 'Příliš mnoho požadavků na Moodle – zkuste to za chvíli.');
+    }
     const body = await readJsonBody<MoodleProxyBody>(request, 50_000);
     if (typeof body.baseUrl !== 'string' || typeof body.token !== 'string' || typeof body.wsfunction !== 'string') {
       throw new HttpError(400, 'invalid_request', 'Chybí adresa Moodlu, token nebo název funkce.');
